@@ -6,10 +6,10 @@ pub mod mailbox;
 pub mod moderation;
 
 pub use auth::{
-    AccessTokenClaims, AttachmentTicket, AuthCompleteRequest, AuthSession, AuthStartRequest,
-    ContactCard, DevicePushTokenClearResult, DevicePushTokenRegistration, DevicePushTokenStatus,
-    MagicLinkChallenge, MeProfile, NotificationPreviewMode, PasskeyCredentialRef, PrivacySettings,
-    SessionDescriptor,
+    AccessTokenClaims, AttachmentTicket, AttachmentTicketRequest, AttachmentUploadMetadata,
+    AuthCompleteRequest, AuthSession, AuthStartRequest, ContactCard, DevicePushTokenClearResult,
+    DevicePushTokenRegistration, DevicePushTokenStatus, MagicLinkChallenge, MeProfile,
+    NotificationPreviewMode, PasskeyCredentialRef, PrivacySettings, SessionDescriptor,
 };
 pub use conversation::{
     BlockRule, ConversationCapabilities, ConversationDescriptor, ConversationDetail,

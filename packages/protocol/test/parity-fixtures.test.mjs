@@ -89,6 +89,16 @@ assertString(fixture.attachmentTicket.downloadUrl, "attachmentTicket.downloadUrl
 assertIsoString(fixture.attachmentTicket.expiresAt, "attachmentTicket.expiresAt");
 assertNumber(fixture.attachmentTicket.maxBytes, "attachmentTicket.maxBytes");
 
+assertKeys(fixture.encryptedAttachmentTicketRequest, [
+  "fileName", "mimeType", "encryptionMode", "ciphertextByteLength", "ciphertextSha256B64",
+  "conversationId", "conversationEpoch",
+], "encryptedAttachmentTicketRequest");
+assert.equal(fixture.encryptedAttachmentTicketRequest.encryptionMode, "device_encrypted");
+assertNumber(fixture.encryptedAttachmentTicketRequest.ciphertextByteLength, "encryptedAttachmentTicketRequest.ciphertextByteLength");
+assertString(fixture.encryptedAttachmentTicketRequest.ciphertextSha256B64, "encryptedAttachmentTicketRequest.ciphertextSha256B64");
+assertKeys(fixture.avatarAttachmentTicketRequest, ["fileName", "mimeType", "encryptionMode", "byteLength"], "avatarAttachmentTicketRequest");
+assert.equal(fixture.avatarAttachmentTicketRequest.encryptionMode, "none");
+
 assertKeys(fixture.mailboxAck, ["envelopeIds"], "mailboxAck");
 assert.ok(Array.isArray(fixture.mailboxAck.envelopeIds), "mailboxAck.envelopeIds must be an array");
 

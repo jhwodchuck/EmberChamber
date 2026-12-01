@@ -190,7 +190,6 @@ export async function loadRelayHostedConversationMessages(
        a.file_name,
        a.mime_type,
        a.byte_length,
-       a.plaintext_byte_length,
        a.content_class,
        a.retention_mode,
        a.protection_profile,
@@ -276,7 +275,6 @@ export async function createRelayHostedConversationMessage(
     file_name: string;
     mime_type: string;
     byte_length: number;
-    plaintext_byte_length: number | null;
     content_class: "image" | "video" | "audio" | "file";
     retention_mode: "private_vault" | "ephemeral";
     protection_profile: "sensitive_media" | "standard";
@@ -294,7 +292,6 @@ export async function createRelayHostedConversationMessage(
       file_name: string;
       mime_type: string;
       byte_length: number;
-      plaintext_byte_length: number | null;
       content_class: "image" | "video" | "audio" | "file";
       retention_mode: "private_vault" | "ephemeral";
       protection_profile: "sensitive_media" | "standard";
@@ -311,7 +308,6 @@ export async function createRelayHostedConversationMessage(
          file_name,
          mime_type,
          byte_length,
-         plaintext_byte_length,
          content_class,
          retention_mode,
          protection_profile,
@@ -395,7 +391,6 @@ export async function createRelayHostedConversationMessage(
             file_name: attachment.file_name,
             mime_type: attachment.mime_type,
             byte_length: attachment.byte_length,
-            plaintext_byte_length: attachment.plaintext_byte_length,
             content_class: attachment.content_class,
             retention_mode: attachment.retention_mode,
             protection_profile: attachment.protection_profile,

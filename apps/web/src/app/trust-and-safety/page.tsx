@@ -54,7 +54,7 @@ const encryptionStatus = [
   {
     title: "Attachments",
     status: "Protection depends on conversation type",
-    body: "Current web, mobile, and desktop source encrypts conversation attachment bytes before upload. Device-encrypted conversations keep file keys inside encrypted message payloads; relay-hosted rooms and legacy groups give the relay recoverable key material. Encrypted-upload metadata currently includes exact plaintext length and a deterministic plaintext hash.",
+    body: "Updated clients encrypt and pad conversation files before upload. The relay sees the file name, media type and approximate size. In device-encrypted conversations, only participants receive the file key. The relay can recover the key for files in hosted rooms and legacy hosted groups. Older clients can still disclose the original size and checksum.",
   },
 ];
 

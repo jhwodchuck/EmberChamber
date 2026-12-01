@@ -145,6 +145,30 @@ export interface MailboxAck {
   envelopeIds: string[];
 }
 
+export type AttachmentTicketRequest = {
+  fileName: string;
+  mimeType: string;
+  contentClass?: ContentClass;
+  retentionMode?: RetentionMode;
+  protectionProfile?: ProtectionProfile;
+} & (
+  | {
+      encryptionMode: "none";
+      byteLength: number;
+      sha256B64?: string;
+      previewBlurHash?: string;
+    }
+  | {
+      encryptionMode: "device_encrypted";
+      ciphertextByteLength: number;
+      ciphertextSha256B64: string;
+      conversationId?: ConversationId;
+      conversationEpoch?: GroupEpoch;
+      fileKeyB64?: string;
+      fileIvB64?: string;
+    }
+);
+
 export interface AttachmentTicket {
   attachmentId: string;
   uploadUrl: string;
