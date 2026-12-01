@@ -1,5 +1,5 @@
 use emberchamber_relay_protocol::{
-    AttachmentTicket, AuthSession, AuthStartRequest, ConversationDetail,
+    AttachmentTicket, AttachmentTicketRequest, AuthSession, AuthStartRequest, ConversationDetail,
     ConversationInviteDescriptor, ConversationInvitePreview, ConversationSearchResult,
     ConversationSummary, DeviceLinkStatus, EnvelopeBatch, GroupInviteRecord,
     GroupMembershipSummary, GroupThreadMessage, MailboxAck, MeProfile, PrivacySettings,
@@ -37,6 +37,8 @@ fn rust_protocol_matches_shared_protocol_fixtures() {
     assert_roundtrip::<AuthStartRequest>(&root, "authStartRequest");
     assert_roundtrip::<AuthSession>(&root, "authSession");
     assert_roundtrip::<AttachmentTicket>(&root, "attachmentTicket");
+    assert_roundtrip::<AttachmentTicketRequest>(&root, "encryptedAttachmentTicketRequest");
+    assert_roundtrip::<AttachmentTicketRequest>(&root, "avatarAttachmentTicketRequest");
     assert_roundtrip::<MailboxAck>(&root, "mailboxAck");
     assert_roundtrip::<EnvelopeBatch>(&root, "envelopeBatch");
     assert_roundtrip::<ConversationSummary>(&root, "conversationSummary");

@@ -99,9 +99,9 @@ export const privacyBoundaryItems: PrivacyBoundaryItem[] = [
     staysLocal:
       "Current web, mobile, and desktop source encrypts attachment bytes before upload and carries file keys inside encrypted conversation payloads.",
     relayRole:
-      "R2 stores ciphertext. The relay currently also receives attachment metadata, including exact plaintext length and a deterministic plaintext hash.",
+      "The relay can see the file name, media type and approximate size. Updated clients pad uploads in 4 KiB increments and send a checksum of the encrypted bytes.",
     currentNote:
-      "Current first-party source implements this boundary; production and published-installer parity require separate verification.",
+      "Older clients can still send the original size and a checksum of the original file. Update both devices to share attachments in the padded format.",
   },
   {
     title: "Relay-hosted conversation attachments",
@@ -261,7 +261,7 @@ export const launchPlatforms = [
 export const trustFacts = [
   {
     title: "What the relay can see",
-    body: "Account, device, session, invite, and membership metadata, plus ciphertext envelopes until acknowledgement and attachment blobs needed for delivery. Encrypted-attachment metadata currently includes exact plaintext length and a deterministic plaintext hash. The relay is narrow, but it is not empty.",
+    body: "The relay stores account, device, session, invite and membership records. It holds encrypted messages until acknowledgement and stores attachment blobs for delivery. Updated clients disclose a padded size and a checksum of the encrypted upload. Older clients can still disclose the original file size and checksum.",
   },
   {
     title: "What the relay cannot read",

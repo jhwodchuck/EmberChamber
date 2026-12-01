@@ -57,17 +57,15 @@ import {
   ensureRelayAccessToken,
   getRelayWebsocketUrl,
   RelayRequestError,
-  relayAttachmentApi,
   relayConversationApi,
-  uploadAttachment,
 } from "@/lib/relay";
 import {
   ensureWorkspaceReady,
-  encryptRelayAttachmentFile,
   listStoredConversationMessages,
   readDmAttachmentBlob,
   readRelayAttachmentBlob,
   sendConversationMessage,
+  uploadConversationAttachment,
   type StoredDmMessage,
 } from "@/lib/relay-workspace";
 import { useAuthStore } from "@/lib/store";
@@ -139,22 +137,6 @@ const inviteDefaults = {
   expiresInHours: "72",
   note: "",
 };
-
-function contentClassForMimeType(mimeType: string) {
-  if (mimeType.startsWith("video/")) {
-    return "video" as const;
-  }
-
-  if (mimeType.startsWith("audio/")) {
-    return "audio" as const;
-  }
-
-  if (!mimeType.startsWith("image/")) {
-    return "file" as const;
-  }
-
-  return "image" as const;
-}
 
 function formatBytes(value: number) {
   if (value >= 1024 * 1024) {
@@ -1056,35 +1038,6 @@ export default function ChatPageClient() {
     });
   }
 
-  async function uploadRelayAttachment(originalFile: File) {
-    const file = await compressWebImage(originalFile);
-    const encrypted = await encryptRelayAttachmentFile(file);
-    const ticket = await relayAttachmentApi.createTicket({
-      fileName: file.name,
-      mimeType: file.type || "application/octet-stream",
-      encryptionMode: "device_encrypted",
-      ciphertextByteLength: encrypted.ciphertext.byteLength,
-      ciphertextSha256B64: encrypted.ciphertextSha256B64,
-      plaintextByteLength: encrypted.plaintext.byteLength,
-      plaintextSha256B64: encrypted.plaintextSha256B64,
-      fileKeyB64: encrypted.fileKeyB64,
-      fileIvB64: encrypted.fileIvB64,
-      conversationId: id,
-      conversationEpoch: conversation?.epoch,
-      contentClass: contentClassForMimeType(file.type),
-      retentionMode: "private_vault",
-      protectionProfile: "standard",
-    });
-
-    await uploadAttachment(
-      ticket.uploadUrl,
-      encrypted.ciphertext,
-      "application/octet-stream",
-    );
-
-    return ticket.attachmentId;
-  }
-
   function syncDraftSelectionFromInput() {
     const input = messageInputRef.current;
     if (!input) {
@@ -1213,9 +1166,6 @@ export default function ChatPageClient() {
         });
         await loadEncryptedConversationMessages(conversation.id);
       } else {
-        const attachmentId = selectedFile
-          ? await uploadRelayAttachment(selectedFile)
-          : undefined;
         if (editingMessage) {
           await relayConversationApi.editMessage(
             conversation.id,
@@ -1225,9 +1175,12 @@ export default function ChatPageClient() {
           setEditingMessage(null);
           await loadRelayHostedMessages(conversation.id);
         } else {
+          const attachment = selectedFile
+            ? await uploadConversationAttachment(await compressWebImage(selectedFile), conversation)
+            : null;
           await relayConversationApi.sendMessage(conversation.id, {
             text: trimmedContent || undefined,
-            attachmentId,
+            attachmentId: attachment?.id,
             clientMessageId: crypto.randomUUID(),
             replyToMessageId: replyingTo?.id,
           });
@@ -2015,7 +1968,8 @@ export default function ChatPageClient() {
                         key={`gallery-${item.id}`}
                         className="rounded-[1.2rem] border border-[var(--border)] bg-[var(--bg-primary)] p-3"
                       >
-                        {item.attachment.mimeType?.startsWith("image/") &&
+                        {item.attachment.encryptionMode !== "device_encrypted" &&
+                        item.attachment.mimeType?.startsWith("image/") &&
                         item.attachment.downloadUrl ? (
                           <NextImage
                             src={item.attachment.downloadUrl}

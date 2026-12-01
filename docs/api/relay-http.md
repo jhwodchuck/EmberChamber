@@ -94,7 +94,7 @@ endpoint map for the current Cloudflare Worker runtime, not a full OpenAPI file.
 
 ## Cipher Mailbox And Attachment Endpoints
 
-| Method | Path                                     | Purpose                                                   |
+| Method | Path                                     | Purpose                                                   | Notes |
 | ------ | ---------------------------------------- | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `POST` | `/v1/messages/batch`                     | Submit ciphertext envelopes to the mailbox path           |
 | `GET`  | `/v1/mailbox/sync`                       | Read pending mailbox envelopes for the current device     |
@@ -103,6 +103,40 @@ endpoint map for the current Cloudflare Worker runtime, not a full OpenAPI file.
 | `GET`  | `/v1/attachments/:attachmentId/access`   | Mint a fresh member-scoped download URL                   |
 | `PUT`  | `/v1/attachments/upload/:attachmentId`   | Upload attachment bytes                                   | Verifies byte length and checksum for the declared encryption mode.                                                                                                                                                  |
 | `GET`  | `/v1/attachments/download/:attachmentId` | Download attachment bytes                                 |
+
+### Encrypted attachment compatibility
+
+For a conversation upload, send `encryptionMode: "device_encrypted"`,
+`ciphertextByteLength` and `ciphertextSha256B64` with the normal ticket metadata.
+The relay checks both values against the uploaded bytes. Updated clients use a fresh
+key and nonce for each upload, including repeat uploads of the same file. File names,
+media categories, declared MIME types, upload times and approximate sizes remain visible.
+
+The padded format stores a four-byte original length and the file bytes inside
+the authenticated secretbox payload. Padding rounds the entire ciphertext, including
+the authentication tag, up to a multiple of 4,096 bytes. The maximum file is 20 MiB.
+The base64-decoded `fileIvB64` contains a version byte (`0x02`) followed by the
+24-byte nonce. Recipients authenticate and decrypt before removing padding.
+Device-encrypted conversations send the key and IV inside the encrypted message.
+Relay-hosted rooms and legacy hosted groups provide the key and IV on the ticket so
+the relay can deliver readable history to members. In a hosted thread, the
+attachment's `byteLength` reports the stored ciphertext size. In a device-encrypted
+message, recipients can read the original size inside the encrypted payload.
+
+Apply D1 migration 0020 and deploy the updated relay before releasing senders.
+An older relay requires a plaintext length and will reject the new ticket. Updated
+relays accept older encrypted tickets with named ciphertext integrity fields and
+discard their plaintext-derived metadata. Older senders can still transmit those
+values on the wire. The migration scrubs stored encrypted-attachment metadata and
+also covers inserts by an older Worker during rollout. Existing blobs and signed
+download flows stay in place. Historical blobs retain their original lengths.
+An outstanding encrypted upload ticket with a missing or ambiguous checksum
+must be replaced before upload.
+
+Updated clients can read previously supported attachments. Recipients on older
+builds need an update to open a new padded attachment. Release and verify web,
+mobile and bundled desktop clients before assuming that every participant can
+exchange padded files.
 
 ## Safety Endpoint
 

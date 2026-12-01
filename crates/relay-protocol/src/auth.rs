@@ -96,6 +96,49 @@ pub struct ContactCard {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AttachmentTicketRequest {
+    pub file_name: String,
+    pub mime_type: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content_class: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retention_mode: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub protection_profile: Option<String>,
+    #[serde(flatten)]
+    pub upload: AttachmentUploadMetadata,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(
+    tag = "encryptionMode",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub enum AttachmentUploadMetadata {
+    None {
+        byte_length: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sha256_b64: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        preview_blur_hash: Option<String>,
+    },
+    DeviceEncrypted {
+        ciphertext_byte_length: u64,
+        ciphertext_sha256_b64: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        conversation_id: Option<ConversationId>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        conversation_epoch: Option<u32>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        file_key_b64: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        file_iv_b64: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AttachmentTicket {
     pub attachment_id: String,
     pub upload_url: String,
