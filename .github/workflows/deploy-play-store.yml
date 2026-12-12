@@ -128,7 +128,7 @@ jobs:
       - name: Download signed AAB artifact
         uses: actions/download-artifact@v8
         with:
-          name: ${{ needs.build.outputs.artifact_name }}
+          name: emberchamber-play-store-aab
           path: apps/mobile/artifacts/android-build
 
       - name: Resolve AAB path
@@ -153,33 +153,24 @@ jobs:
           REF: ${{ github.event.inputs.ref }}
         run: |
           git fetch --tags --quiet
-          PREV_TAG=$(git tag --sort=-version:refname | grep -v "^${REF}$" | head -1)
-          if [ -n "$PREV_TAG" ]; then
-            RANGE="${PREV_TAG}..${REF}"
-          else
-            RANGE="${REF}"
-          fi
-
-          # Collect feat/fix/perf subjects; drop merge, ci, docs, chore, test, build
-          CHANGES=$(git log "$RANGE" \
-            --pretty="• %s" \
-            --no-merges \
-            | grep -Ev '^[[:space:]]*$' \
-            | grep -Ev '^• (chore|ci|docs|test|build)([(:)]|$)' \
-            | head -15)
-
-          if [ -z "$CHANGES" ]; then
-            CHANGES="• Bug fixes and performance improvements"
-          fi
-
-          # Play Store "What's new" cap is 500 characters
-          BODY=$(printf 'Beta %s\n\n%s' "$REF" "$CHANGES" | head -c 490)
-
-          CHANGELOG_DIR="apps/mobile/fastlane/metadata/android/en-US/changelogs"
-          mkdir -p "$CHANGELOG_DIR"
-          printf '%s\n' "$BODY" > "${CHANGELOG_DIR}/${VERSION_CODE}.txt"
-          echo "--- Play Store changelog ---"
-          cat "${CHANGELOG_DIR}/${VERSION_CODE}.txt"
+          node <<'NODE'
+          const { execFileSync } = require("node:child_process");
+          const { mkdirSync, writeFileSync } = require("node:fs");
+          const { REF, VERSION_CODE } = process.env;
+          const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).split("\n");
+          const last = git("tag", "--merged", "HEAD", "--sort=-version:refname")
+            .find(tag => tag && tag !== REF && "refs/tags/" + tag !== REF);
+          const range = last ? "refs/tags/" + last + "..HEAD" : "HEAD";
+          const changes = git("log", "--pretty=%s", "--no-merges", range, "--")
+            .filter(subject => subject.trim() && !/^(chore|ci|docs|test|build)([(:)]|$)/.test(subject))
+            .slice(0, 15)
+            .map(subject => "- " + subject);
+          const notes = changes.join("\n") || "Bug fixes and performance improvements";
+          const body = Array.from("Beta " + REF + "\n\n" + notes).slice(0, 490).join("");
+          const dir = "apps/mobile/fastlane/metadata/android/en-US/changelogs";
+          mkdirSync(dir, { recursive: true });
+          writeFileSync(dir + "/" + VERSION_CODE + ".txt", body + "\n");
+          NODE
 
       - name: Download Android screenshots for Play Store
         if: ${{ github.event.inputs.upload_screenshots == 'true' }}
