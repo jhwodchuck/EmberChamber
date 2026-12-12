@@ -1,6 +1,11 @@
 name: Deploy Wiki
 
 on:
+  pull_request:
+    paths:
+      - 'docs/wiki-site/package.json'
+      - 'docs/wiki-site/pnpm-lock.yaml'
+      - '.github/workflows/deploy-wiki.yml'
   push:
     branches: [main]
     paths:
@@ -9,16 +14,13 @@ on:
   # Allow manual trigger from the Actions tab
   workflow_dispatch:
 
-# Allow writing to GitHub Pages and the wiki
 permissions:
-  contents: write
-  pages: write
-  id-token: write
+  contents: read
 
-# Only one deploy at a time
+# PR builds must never queue behind or displace a deployment.
 concurrency:
-  group: wiki-deploy
-  cancel-in-progress: false
+  group: wiki-${{ github.event.pull_request.number || 'deploy' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -31,12 +33,12 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Install pnpm
         uses: pnpm/action-setup@v6
         with:
-          version: 9
+          package_json_file: docs/wiki-site/package.json
           run_install: false
 
       - name: Install wiki dependencies
@@ -46,11 +48,16 @@ jobs:
         run: pnpm --dir docs/wiki-site exec vitepress build .
 
       - name: Upload Pages artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v5
         with:
           path: docs/wiki-site/.vitepress/dist
 
   deploy-pages:
+    if: github.event_name != 'pull_request'
+    permissions:
+      pages: write
+      id-token: write
     name: Deploy to GitHub Pages
     needs: build
     runs-on: ubuntu-latest
@@ -63,6 +70,9 @@ jobs:
         uses: actions/deploy-pages@v5
 
   sync-wiki:
+    if: github.event_name != 'pull_request'
+    permissions:
+      contents: write
     name: Sync markdown to GitHub Wiki
     needs: build
     runs-on: ubuntu-latest
@@ -77,7 +87,7 @@ jobs:
           ignore: |
             .vitepress/**
             node_modules/**
-            .pnpm-lock.yaml
+            pnpm-lock.yaml
             package.json
             README.md
             .gitignore
