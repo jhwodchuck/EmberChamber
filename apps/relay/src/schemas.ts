@@ -192,7 +192,7 @@ export const reportSchema = z.object({
     "other",
   ]),
   evidenceMessageIds: z.array(z.string().min(8)).max(25).optional(),
-  disclosedPayload: z.record(z.unknown()),
+  disclosedPayload: z.record(z.string(), z.unknown()),
 });
 
 export const deviceLinkStartSchema = z.object({

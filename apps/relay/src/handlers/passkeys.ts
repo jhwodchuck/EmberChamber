@@ -55,9 +55,9 @@ function accountIdToUserHandle(accountId: string): Uint8Array<ArrayBuffer> {
 const passkeyResponseShape = z.object({
   id: z.string().min(16),
   rawId: z.string(),
-  response: z.record(z.unknown()),
+  response: z.record(z.string(), z.unknown()),
   authenticatorAttachment: z.string().optional(),
-  clientExtensionResults: z.record(z.unknown()).optional(),
+  clientExtensionResults: z.record(z.string(), z.unknown()).optional(),
   type: z.literal("public-key"),
 });
 
