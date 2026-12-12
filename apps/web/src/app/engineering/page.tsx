@@ -307,10 +307,11 @@ export default function EngineeringPage() {
           <p className="mt-5 max-w-3xl leading-8 text-[#d0b8ab]">
             Current source encrypts conversation attachment bytes before upload
             across web, mobile and desktop. Device-encrypted conversations keep
-            file keys with participants; relay-hosted rooms and legacy groups
-            use recoverable relay-side key material. The relay also receives
-            exact plaintext length and a deterministic plaintext hash for
-            encrypted uploads today. Production deployment, published-installer
+            file keys with participants. The relay can recover the keys for
+            hosted rooms and legacy hosted groups. Updated clients pad files in
+            4 KiB increments and send a checksum of the encrypted bytes. Older
+            senders can still disclose the original size and checksum.
+            Production deployment, published-installer
             parity, authenticator validation and recovery maturity require
             separate verification.
           </p>

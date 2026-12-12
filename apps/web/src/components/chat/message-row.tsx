@@ -26,6 +26,7 @@ export type ChatRowMessage = {
     byteLength?: number | null;
     mimeType?: string | null;
     downloadUrl?: string | null;
+    encryptionMode?: "none" | "device_encrypted";
   } | null;
   createdAt: string;
   kind: "text" | "media" | "system_notice";
@@ -108,7 +109,9 @@ export const MessageRow = memo(function MessageRow({
   const isImage =
     attachment?.contentClass === "image" ||
     Boolean(attachment?.mimeType?.startsWith("image/"));
-  const imageUrl = attachment?.downloadUrl ?? undefined;
+  const imageUrl = isImage && attachment?.encryptionMode !== "device_encrypted"
+    ? attachment?.downloadUrl
+    : undefined;
   const reactionEntries = isDeleted
     ? []
     : Object.entries(message.reactions ?? {}).filter(
@@ -335,7 +338,7 @@ export const MessageRow = memo(function MessageRow({
             <FormattedMessage text={message.text ?? ""} className="space-y-2" />
           ) : null}
 
-          {isImage && imageUrl ? (
+          {imageUrl ? (
             <button
               type="button"
               onClick={() => onOpenImage(imageUrl, attachment?.fileName ?? "image")}
@@ -366,7 +369,7 @@ export const MessageRow = memo(function MessageRow({
             </button>
           ) : null}
 
-          {attachment && !isImage ? (
+          {attachment && !imageUrl ? (
             <button
               type="button"
               onClick={onDownloadAttachment}

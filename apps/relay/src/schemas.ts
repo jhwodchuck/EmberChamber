@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MAX_ATTACHMENT_CIPHERTEXT_BYTES } from "@emberchamber/protocol";
 
 export const authStartSchema = z.object({
   email: z.string().email(),
@@ -101,79 +102,57 @@ export const mailboxAckSchema = z.object({
   envelopeIds: z.array(z.string().min(8)).min(1).max(200),
 });
 
-export const attachmentTicketSchema = z
-  .object({
-    fileName: z.string().min(1).max(160),
-    mimeType: z.string().min(1).max(120),
-    byteLength: z
-      .number()
-      .int()
-      .positive()
-      .max(20 * 1024 * 1024)
-      .optional(),
-    sha256B64: z.string().optional(),
-    encryptionMode: z.enum(["none", "device_encrypted"]).default("none"),
+const attachmentByteLength = z
+  .number()
+  .int()
+  .positive()
+  .max(20 * 1024 * 1024);
+const attachmentTicketBase = z.object({
+  fileName: z.string().min(1).max(160),
+  mimeType: z.string().min(1).max(120),
+  conversationId: z.string().uuid().optional(),
+  conversationEpoch: z.number().int().min(1).optional(),
+  contentClass: z.enum(["image", "video", "audio", "file"]).default("image"),
+  retentionMode: z
+    .enum(["private_vault", "ephemeral"])
+    .default("private_vault"),
+  protectionProfile: z
+    .enum(["sensitive_media", "standard"])
+    .default("standard"),
+});
+
+// Each variant strips unrelated fields. Older encrypted clients can send
+// their old aliases without passing plaintext fingerprints to storage.
+export const attachmentTicketSchema = z.union([
+  attachmentTicketBase.extend({
+    encryptionMode: z.literal("device_encrypted"),
     ciphertextByteLength: z
       .number()
       .int()
       .positive()
-      .max(20 * 1024 * 1024)
-      .optional(),
-    ciphertextSha256B64: z.string().optional(),
-    plaintextByteLength: z
-      .number()
-      .int()
-      .positive()
-      .max(20 * 1024 * 1024)
-      .optional(),
-    plaintextSha256B64: z.string().optional(),
-    conversationId: z.string().uuid().optional(),
-    conversationEpoch: z.number().int().min(1).optional(),
-    contentClass: z.enum(["image", "video", "audio", "file"]).default("image"),
-    retentionMode: z
-      .enum(["private_vault", "ephemeral"])
-      .default("private_vault"),
-    protectionProfile: z
-      .enum(["sensitive_media", "standard"])
-      .default("standard"),
-    previewBlurHash: z.string().max(120).optional(),
+      .max(MAX_ATTACHMENT_CIPHERTEXT_BYTES),
+    ciphertextSha256B64: z.string().regex(/^[A-Za-z0-9+/]{43}=$/),
     fileKeyB64: z.string().max(4096).optional(),
     fileIvB64: z.string().max(4096).optional(),
-  })
-  .superRefine((value, ctx) => {
-    const storedByteLength = value.ciphertextByteLength ?? value.byteLength;
-    if (!storedByteLength) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: "Attachment uploads need byteLength or ciphertextByteLength.",
-        path: ["byteLength"],
-      });
-    }
-
-    if (
-      value.encryptionMode === "device_encrypted" &&
-      !value.plaintextByteLength
-    ) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: "Encrypted attachments need plaintextByteLength.",
-        path: ["plaintextByteLength"],
-      });
-    }
-
-    // Message attachments (anything scoped to a conversation) must be
-    // client-side encrypted before upload. Plaintext tickets remain only for
-    // profile media (e.g. avatars), which have no conversationId and are
-    // already visible account metadata, not message content.
-    if (value.conversationId && value.encryptionMode !== "device_encrypted") {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message:
-          "Conversation attachments must be encrypted on-device before upload.",
-        path: ["encryptionMode"],
-      });
-    }
-  });
+  }),
+  attachmentTicketBase
+    .extend({
+      encryptionMode: z.literal("none").default("none"),
+      // Plaintext profile media cannot be scoped to a conversation.
+      conversationId: z.undefined(),
+      byteLength: attachmentByteLength.optional(),
+      sha256B64: z.string().optional(),
+      ciphertextByteLength: attachmentByteLength.optional(),
+      ciphertextSha256B64: z.string().optional(),
+      plaintextByteLength: attachmentByteLength.optional(),
+      plaintextSha256B64: z.string().optional(),
+      previewBlurHash: z.string().max(120).optional(),
+    })
+    .refine((value) => value.byteLength || value.ciphertextByteLength, {
+      message: "Attachment uploads need byteLength or ciphertextByteLength.",
+      path: ["byteLength"],
+    }),
+]);
 
 export const reportSchema = z.object({
   targetConversationId: z.string().uuid().optional(),

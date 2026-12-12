@@ -113,7 +113,6 @@ export type RelayHostedAttachmentRow = {
   file_name: string | null;
   mime_type: string | null;
   byte_length: number | null;
-  plaintext_byte_length: number | null;
   content_class: "image" | "video" | "audio" | "file" | null;
   retention_mode: "private_vault" | "ephemeral" | null;
   protection_profile: "sensitive_media" | "standard" | null;

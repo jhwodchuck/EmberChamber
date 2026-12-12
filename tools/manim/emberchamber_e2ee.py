@@ -445,13 +445,10 @@ class AttachmentScene(Scene):
         # Code reference
         snippet_lines = [
             "// packages/protocol/src/e2ee.ts",
-            "function encryptAttachmentBytes(value) {",
-            "  const fileKey = nacl.randomBytes(secretbox.keyLength);",
-            "  const fileIv  = nacl.randomBytes(secretbox.nonceLength);",
-            "  const ciphertext = nacl.secretbox(plaintext, fileIv, fileKey);",
-            "  return { ciphertext, fileKeyB64, fileIvB64,",
-            "           plaintextSha256B64, ciphertextSha256B64 };",
-            "}",
+            "const encrypted = encryptAttachmentBytes(fileBytes);",
+            "const ticket = encryptedAttachmentTicketMetadata(encrypted);",
+            "// ticket.ciphertextByteLength: a 4 KiB bucket",
+            "// ticket.ciphertextSha256B64: checksum of this upload",
         ]
         snippet = VGroup(*[
             Text(l, font_size=17, color=PLAIN_TEAL, font="Courier New")
@@ -479,7 +476,7 @@ class AttachmentScene(Scene):
                            color=GOLD, label_color=GOLD)
         secretbox   = _box("nacl.secretbox()", width=3.2, height=0.75,
                            color=EMBER_ORANGE, label_color=EMBER_ORANGE)
-        file_cipher = _box("Encrypted bytes\n+ SHA-256 hashes",
+        file_cipher = _box("Padded ciphertext\n+ ciphertext checksum",
                            width=3.2, height=0.9,
                            color=CIPHER_RED, label_color=CIPHER_RED)
         key_embed   = _box("fileKeyB64 / fileIvB64\n→ inside CipherEnvelope",

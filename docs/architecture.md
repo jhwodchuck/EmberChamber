@@ -21,7 +21,7 @@ from target direction so the docs do not overstate privacy, platform maturity, o
 | Auth and identity metadata  | D1 stores blinded email indexes, encrypted email ciphertext, accounts, age-gated affirmation state, devices, sessions, invites, and reports.                                                                  | Keep centralized metadata minimal and bounded to bootstrap, routing, and safety workflows.          |
 | Cipher mailbox queue        | `DeviceMailboxDO` stores ciphertext envelopes written through `/v1/messages/batch`, fans them out to connected device WebSockets, enforces backlog caps, and deletes them on ack or expiry.                     | Mature the mailbox path into the default DM and future encrypted-group transport on every client.   |
 | Group and community threads | New groups are created with `device_encrypted` history and mailbox delivery. Community containers, room threads, and legacy groups still use D1-backed relay-hosted history and attachment references.          | Retire the remaining relay-hosted compatibility history and keep the encrypted path as the default. |
-| Attachments                 | Current web, mobile, and desktop source encrypts conversation attachment bytes before upload. R2 stores the uploaded ciphertext. Device-encrypted conversations carry file keys inside encrypted message payloads; relay-hosted rooms and legacy groups give the relay recoverable key material. The relay also receives exact plaintext length and a deterministic plaintext hash today. | Remove unnecessary plaintext fingerprints, verify production and installer parity, and keep end-to-end key custody distinct from relay-hosted attachment delivery. |
+| Attachments                 | Web, mobile and desktop pad new conversation files to 4 KiB ciphertext buckets and send the relay a ciphertext length and SHA-256 checksum. R2 stores those encrypted bytes. Device-encrypted conversations carry file keys in encrypted messages. The relay can recover keys for hosted rooms and legacy hosted groups. | Verify production and installer adoption. Older clients can still disclose the original length and checksum. |
 | Client local state          | Mobile persists SQLite, SecureStore, and vault metadata. Desktop now persists shell auth state in the system keyring when available, with a restricted local-file fallback. Web persists browser session state. | Push more authoritative history and safety state back onto devices over time.                       |
 
 ## Active Relay Capabilities
@@ -82,9 +82,9 @@ from target direction so the docs do not overstate privacy, platform maturity, o
   encryption; the relay cannot independently prove that opaque uploaded bytes are ciphertext.
   Plaintext remains available for profile media such as avatar uploads, which carry no
   `conversationId`.
-- Encrypted attachment tickets currently include exact plaintext length and a deterministic
-  plaintext hash. That metadata permits cross-upload correlation and should be removed or reduced;
-  ciphertext length and hash are sufficient for upload-integrity checks.
+- Padded attachments require an upgraded recipient. New clients can still open existing
+  attachments. Old ciphertext retains its original size characteristics after metadata cleanup.
+  See the [attachment wire format and rollout order](api/relay-http.md#encrypted-attachment-compatibility).
 - Extend passkey UX beyond web, add authenticator end-to-end coverage, and finish safer
   recovery/device-link flows plus safety-number style change handling.
 - Finish APNS delivery plus more capable background sync and inbox surfacing on mobile for the encrypted mailbox path.

@@ -18,6 +18,21 @@
     "bootstrapConversationId": "55555555-5555-4555-8555-555555555555",
     "bootstrapConversationTitle": "Bootstrap DM"
   },
+  "encryptedAttachmentTicketRequest": {
+    "fileName": "attachment.bin",
+    "mimeType": "application/octet-stream",
+    "encryptionMode": "device_encrypted",
+    "ciphertextByteLength": 4096,
+    "ciphertextSha256B64": "DU24tNhC1EXR+Ql6XUXmY4D520gwYgPc230x7NuV4RI=",
+    "conversationId": "55555555-5555-4555-8555-555555555555",
+    "conversationEpoch": 1
+  },
+  "avatarAttachmentTicketRequest": {
+    "fileName": "avatar.png",
+    "mimeType": "image/png",
+    "encryptionMode": "none",
+    "byteLength": 128
+  },
   "attachmentTicket": {
     "attachmentId": "attachment-1",
     "uploadUrl": "https://relay.example.com/upload/attachment-1",
