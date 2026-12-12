@@ -7,7 +7,7 @@
   "devDependencies": {
     "vitepress": "^1.6.4",
     "vue": "^3.5.32",
-    "@vue/server-renderer": "^3.5.32"
+    "@vue/server-renderer": "^3.5.42"
   },
   "scripts": {
     "dev": "vitepress dev .",
