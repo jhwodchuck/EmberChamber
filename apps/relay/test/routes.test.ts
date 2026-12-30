@@ -7,7 +7,10 @@ import { execFileSync } from "node:child_process";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { unstable_dev } from "wrangler";
 import {
+  decryptAttachmentBytes,
   encodeDeviceLinkQrPayload,
+  encryptAttachmentBytes,
+  encryptedAttachmentTicketMetadata,
   parseDeviceLinkQrPayload,
   type DeviceLinkConfirmResponse,
   type DeviceLinkStartResponse,
@@ -60,7 +63,7 @@ async function relayJson<T>(pathname: string, init?: RequestInit): Promise<T> {
 }
 
 function executeLocalSql(sql: string) {
-  execFileSync(
+  const output = execFileSync(
     process.execPath,
     [
       wranglerCli,
@@ -74,12 +77,17 @@ function executeLocalSql(sql: string) {
       "wrangler.jsonc",
       "--command",
       sql,
+      "--json",
     ],
     {
       cwd: relayDir,
       stdio: "pipe",
+      encoding: "utf8",
     },
   );
+  return JSON.parse(output) as Array<{
+    results: Array<Record<string, unknown>>;
+  }>;
 }
 
 async function bootstrapAccount(email: string, deviceLabel: string) {
@@ -613,8 +621,12 @@ describe("relay routes", () => {
         encryptionMode: "device_encrypted",
         ciphertextByteLength: ciphertext.length,
         ciphertextSha256B64: sha256B64(ciphertext),
-        plaintextByteLength: 4,
+        // Older clients can still send these fields. None may reach D1.
+        byteLength: 5,
+        sha256B64: sha256B64("plain"),
+        plaintextByteLength: 5,
         plaintextSha256B64: sha256B64("plain"),
+        previewBlurHash: "legacy-preview",
         conversationId: dm.id,
         conversationEpoch: dm.epoch,
         contentClass: "file",
@@ -624,6 +636,32 @@ describe("relay routes", () => {
     });
 
     expect(ticket.encryptionMode).toBe("device_encrypted");
+    expect(ticket).not.toHaveProperty("previewBlurHash");
+    const rows = executeLocalSql(
+      `SELECT byte_length, ciphertext_sha256_b64, sha256_b64, plaintext_byte_length,
+              plaintext_sha256_b64, preview_blur_hash FROM attachments
+        WHERE id = '${ticket.attachmentId}'`,
+    );
+    expect(rows[0].results).toEqual([
+      {
+        byte_length: ciphertext.length,
+        ciphertext_sha256_b64: sha256B64(ciphertext),
+        sha256_b64: null,
+        plaintext_byte_length: null,
+        plaintext_sha256_b64: null,
+        preview_blur_hash: null,
+      },
+    ]);
+
+    const uploadUrl = new URL(ticket.uploadUrl);
+    const corrupt = await relayFetch(uploadUrl.pathname + uploadUrl.search, {
+      method: "PUT",
+      body: "x".repeat(ciphertext.length),
+    });
+    expect(corrupt.status).toBe(400);
+    expect(await corrupt.json()).toMatchObject({
+      code: "ATTACHMENT_CHECKSUM_MISMATCH",
+    });
 
     const upload = await relayFetch(
       new URL(ticket.uploadUrl).pathname + new URL(ticket.uploadUrl).search,
@@ -645,7 +683,12 @@ describe("relay routes", () => {
     expect(access.downloadUrl).toContain(
       `/v1/attachments/download/${ticket.attachmentId}`,
     );
-  });
+    const downloadUrl = new URL(access.downloadUrl);
+    const download = await relayFetch(
+      downloadUrl.pathname + downloadUrl.search,
+    );
+    expect(await download.text()).toBe(ciphertext);
+  }, 30_000);
 
   it("rejects plaintext attachment tickets scoped to a conversation", async () => {
     const owner = await bootstrapAccount(
@@ -700,6 +743,26 @@ describe("relay routes", () => {
     });
     expect(rejectedDefault.status).toBe(400);
 
+    // A generic byte length or hash never substitutes for its ciphertext counterpart.
+    for (const missing of ["ciphertextByteLength", "ciphertextSha256B64"]) {
+      const encrypted = await relayFetch("/v1/attachments/ticket", {
+        method: "POST",
+        headers: authHeaders(owner),
+        body: JSON.stringify({
+          fileName: "missing-integrity.bin",
+          mimeType: "application/octet-stream",
+          encryptionMode: "device_encrypted",
+          conversationId: dm.id,
+          ciphertextByteLength: 10,
+          ciphertextSha256B64: sha256B64("ciphertext"),
+          byteLength: 5,
+          sha256B64: sha256B64("plain"),
+          [missing]: undefined,
+        }),
+      });
+      expect(encrypted.status).toBe(400);
+    }
+
     // Plaintext tickets remain valid for profile media (no conversationId).
     const avatarTicket = await relayFetch("/v1/attachments/ticket", {
       method: "POST",
@@ -707,7 +770,7 @@ describe("relay routes", () => {
       body: JSON.stringify({
         fileName: "avatar.jpg",
         mimeType: "image/jpeg",
-        byteLength: 4,
+        byteLength: 5,
         sha256B64: sha256B64("plain"),
         contentClass: "image",
         retentionMode: "private_vault",
@@ -716,6 +779,88 @@ describe("relay routes", () => {
       }),
     });
     expect(avatarTicket.status).toBe(201);
+    const { uploadUrl } = (await avatarTicket.json()) as { uploadUrl: string };
+    const avatarUrl = new URL(uploadUrl);
+    const avatarUpload = await relayFetch(
+      avatarUrl.pathname + avatarUrl.search,
+      {
+        method: "PUT",
+        body: "plain",
+      },
+    );
+    expect(avatarUpload.status).toBe(200);
+  });
+
+  it("delivers padded room attachments with the stored size and recoverable room key", async () => {
+    const owner = await bootstrapAccount("room-file@example.com", "Room owner");
+    const headers = authHeaders(owner);
+    const community = await relayJson<{ id: string }>("/v1/communities", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ title: "Room files" }),
+    });
+    const room = await relayJson<{ id: string }>(
+      `/v1/communities/${community.id}/rooms`,
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ title: "Shared files" }),
+      },
+    );
+    const plaintext = new TextEncoder().encode("Original room file");
+    const encrypted = encryptAttachmentBytes(plaintext);
+    const ticket = await relayJson<{ attachmentId: string; uploadUrl: string }>(
+      "/v1/attachments/ticket",
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          conversationId: room.id,
+          fileName: "room.txt",
+          mimeType: "text/plain",
+          ...encryptedAttachmentTicketMetadata(encrypted),
+          fileKeyB64: encrypted.fileKeyB64,
+          fileIvB64: encrypted.fileIvB64,
+        }),
+      },
+    );
+    const uploadUrl = new URL(ticket.uploadUrl);
+    const uploaded = await relayFetch(uploadUrl.pathname + uploadUrl.search, {
+      method: "PUT",
+      body: encrypted.ciphertext,
+    });
+    expect(uploaded.status).toBe(200);
+    const messagesPath = `/v1/conversations/${room.id}/messages`;
+    const posted = await relayFetch(messagesPath, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ attachmentId: ticket.attachmentId }),
+    });
+    expect(posted.ok).toBe(true);
+    const history = await relayJson<
+      Array<{
+        attachment: {
+          byteLength: number;
+          downloadUrl: string;
+          fileKeyB64: string;
+          fileIvB64: string;
+        };
+      }>
+    >(messagesPath, { headers });
+    const attachment = history.at(-1)!.attachment;
+    expect(attachment.byteLength).toBe(encrypted.ciphertext.byteLength);
+    expect(attachment.byteLength).toBeGreaterThan(plaintext.length);
+    const downloadUrl = new URL(attachment.downloadUrl);
+    const download = await relayFetch(
+      downloadUrl.pathname + downloadUrl.search,
+    );
+    expect(
+      decryptAttachmentBytes(
+        await download.arrayBuffer(),
+        attachment.fileKeyB64,
+        attachment.fileIvB64,
+      ),
+    ).toEqual(plaintext);
   });
 
   it("routes encrypted group attachment delivery through mailbox fanout", async () => {
@@ -758,8 +903,6 @@ describe("relay routes", () => {
         encryptionMode: "device_encrypted",
         ciphertextByteLength: ciphertext.length,
         ciphertextSha256B64: sha256B64(ciphertext),
-        plaintextByteLength: 11,
-        plaintextSha256B64: sha256B64("plain-group"),
         conversationId: group.id,
         conversationEpoch: group.epoch,
         contentClass: "file",

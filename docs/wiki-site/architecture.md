@@ -100,7 +100,7 @@ Group thread text is currently stored server-side in D1 (`conversation_messages`
 
 ### Attachments
 
-Clients request a signed upload ticket from the relay and upload conversation ciphertext to R2. Current web, mobile, and desktop source encrypts conversation attachment bytes before upload. Device-encrypted conversations carry file keys inside encrypted message payloads; relay-hosted rooms and legacy groups give the relay recoverable key material. Encrypted-upload metadata currently includes exact plaintext length and a deterministic plaintext hash.
+Clients request a signed ticket and upload conversation ciphertext to R2. Updated web, mobile and desktop clients pad uploads in 4 KiB increments and supply a SHA-256 checksum of the ciphertext. Older clients can still transmit the original file size and checksum. Device-encrypted conversations carry file keys inside encrypted messages. The relay can recover file keys for hosted rooms and legacy hosted groups.
 
 ## D1 Schema Summary
 

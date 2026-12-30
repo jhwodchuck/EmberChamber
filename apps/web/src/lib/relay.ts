@@ -1,6 +1,6 @@
 import type {
   AttachmentTicket,
-  AttachmentEncryptionMode,
+  AttachmentTicketRequest,
   AuthStartRequest,
   AuthSession,
   CipherEnvelope,
@@ -808,25 +808,7 @@ export function createRelayMailboxWebSocket(accessToken: string) {
 }
 
 export const relayAttachmentApi = {
-  createTicket: (data: {
-    fileName: string;
-    mimeType: string;
-    byteLength?: number;
-    sha256B64?: string;
-    encryptionMode?: AttachmentEncryptionMode;
-    ciphertextByteLength?: number;
-    ciphertextSha256B64?: string;
-    plaintextByteLength?: number;
-    plaintextSha256B64?: string;
-    fileKeyB64?: string;
-    fileIvB64?: string;
-    conversationId?: string;
-    conversationEpoch?: number;
-    contentClass?: "image" | "video" | "audio" | "file";
-    retentionMode?: "private_vault" | "ephemeral";
-    protectionProfile?: "sensitive_media" | "standard";
-    previewBlurHash?: string;
-  }) =>
+  createTicket: (data: AttachmentTicketRequest) =>
     relayFetch<AttachmentTicket>("/v1/attachments/ticket", {
       method: "POST",
       body: JSON.stringify(data),

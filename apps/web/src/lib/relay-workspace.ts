@@ -19,8 +19,11 @@ import {
   decryptAttachmentBytes,
   decryptConversationPayload,
   encryptAttachmentBytes,
+  encryptedAttachmentTicketMetadata,
   encryptConversationPayload,
+  isSecretboxAttachmentIv,
   isStoredDeviceBundle,
+  MAX_ATTACHMENT_PLAINTEXT_BYTES,
   toPublicPrekeyBundle,
   toArrayBuffer,
 } from "@emberchamber/protocol";
@@ -532,9 +535,50 @@ export async function syncRelayMailbox() {
   });
 }
 
-export async function encryptRelayAttachmentFile(file: File) {
-  const plaintext = await file.arrayBuffer();
-  return encryptAttachmentBytes(plaintext);
+export async function uploadConversationAttachment(
+  file: File,
+  conversation: Pick<ConversationSummary, "id" | "epoch" | "historyMode">,
+): Promise<EncryptedConversationAttachment> {
+  if (file.size > MAX_ATTACHMENT_PLAINTEXT_BYTES) {
+    throw new Error("Attachments must be 20 MiB or smaller.");
+  }
+  const encrypted = encryptAttachmentBytes(await file.arrayBuffer());
+  const mimeType = file.type || "application/octet-stream";
+  const contentClass = contentClassForMimeType(mimeType);
+  const relayHosted = conversation.historyMode === "relay_hosted";
+  const ticket = await relayAttachmentApi.createTicket({
+    fileName: file.name,
+    mimeType: relayHosted ? mimeType : "application/octet-stream",
+    ...encryptedAttachmentTicketMetadata(encrypted),
+    ...(relayHosted && {
+      fileKeyB64: encrypted.fileKeyB64,
+      fileIvB64: encrypted.fileIvB64,
+    }),
+    conversationId: conversation.id,
+    conversationEpoch: conversation.epoch,
+    contentClass,
+    retentionMode: "private_vault",
+    protectionProfile: "standard",
+  });
+  await uploadAttachment(
+    ticket.uploadUrl,
+    encrypted.ciphertext,
+    "application/octet-stream",
+  );
+
+  return {
+    id: ticket.attachmentId,
+    fileName: file.name,
+    mimeType,
+    byteLength: file.size,
+    contentClass,
+    retentionMode: ticket.retentionMode,
+    protectionProfile: ticket.protectionProfile,
+    previewBlurHash: ticket.previewBlurHash ?? null,
+    encryptionMode: ticket.encryptionMode,
+    fileKeyB64: encrypted.fileKeyB64,
+    fileIvB64: encrypted.fileIvB64,
+  };
 }
 
 export async function sendConversationMessage(input: {
@@ -582,46 +626,10 @@ export async function sendConversationMessage(input: {
   }
 
   const trimmedText = input.text?.trim();
-  let attachment: WorkspaceEnvelopeAttachment | null = null;
-  let attachmentIds: string[] = [];
-
-  if (input.file) {
-    const encrypted = await encryptRelayAttachmentFile(input.file);
-    const ticket = await relayAttachmentApi.createTicket({
-      fileName: input.file.name,
-      mimeType: "application/octet-stream",
-      encryptionMode: "device_encrypted",
-      ciphertextByteLength: encrypted.ciphertext.byteLength,
-      ciphertextSha256B64: encrypted.ciphertextSha256B64,
-      plaintextByteLength: encrypted.plaintext.byteLength,
-      plaintextSha256B64: encrypted.plaintextSha256B64,
-      conversationId: input.conversation.id,
-      conversationEpoch: input.conversation.epoch,
-      contentClass: contentClassForMimeType(input.file.type),
-      retentionMode: "private_vault",
-      protectionProfile: "standard",
-    });
-
-    await uploadAttachment(
-      ticket.uploadUrl,
-      encrypted.ciphertext,
-      "application/octet-stream",
-    );
-    attachment = {
-      id: ticket.attachmentId,
-      fileName: input.file.name,
-      mimeType: input.file.type || "application/octet-stream",
-      byteLength: input.file.size,
-      contentClass: contentClassForMimeType(input.file.type),
-      retentionMode: ticket.retentionMode,
-      protectionProfile: ticket.protectionProfile,
-      previewBlurHash: ticket.previewBlurHash ?? null,
-      encryptionMode: ticket.encryptionMode,
-      fileKeyB64: encrypted.fileKeyB64,
-      fileIvB64: encrypted.fileIvB64,
-    };
-    attachmentIds = [ticket.attachmentId];
-  }
+  const attachment = input.file
+    ? await uploadConversationAttachment(input.file, input.conversation)
+    : null;
+  const attachmentIds = attachment ? [attachment.id] : [];
 
   if (!trimmedText && !attachment) {
     throw new Error("A DM needs text or an attachment.");
@@ -698,11 +706,7 @@ export async function readRelayAttachmentBlob(
     throw new Error("Attachment id is missing.");
   }
 
-  if (
-    attachment.encryptionMode !== "device_encrypted" ||
-    !attachment.fileKeyB64 ||
-    !attachment.fileIvB64
-  ) {
+  if (attachment.encryptionMode !== "device_encrypted") {
     const access = await relayAttachmentApi.refreshDownloadUrl(attachmentId);
     const response = await fetch(access.downloadUrl);
     if (!response.ok) {
@@ -713,6 +717,10 @@ export async function readRelayAttachmentBlob(
     return new Blob([buffer], { type: attachment.mimeType });
   }
 
+  if (!attachment.fileKeyB64 || !attachment.fileIvB64) {
+    throw new Error("Attachment keys are missing.");
+  }
+
   const access = await relayAttachmentApi.refreshDownloadUrl(attachmentId);
   const response = await fetch(access.downloadUrl);
   if (!response.ok) {
@@ -721,30 +729,20 @@ export async function readRelayAttachmentBlob(
 
   const ciphertext = await response.arrayBuffer();
   const iv = decodeBytes(attachment.fileIvB64);
-  const plaintext =
-    iv.length === 24
-      ? toArrayBuffer(
-          decryptAttachmentBytes(
-            ciphertext,
-            attachment.fileKeyB64,
-            attachment.fileIvB64,
-          ),
-        )
-      : toArrayBuffer(
-          new Uint8Array(
-            await crypto.subtle.decrypt(
-              { name: "AES-GCM", iv: new Uint8Array(toArrayBuffer(iv)) },
-              await crypto.subtle.importKey(
-                "raw",
-                toArrayBuffer(decodeBytes(attachment.fileKeyB64)),
-                "AES-GCM",
-                false,
-                ["decrypt"],
-              ),
-              ciphertext,
-            ),
-          ),
-        );
+  if (isSecretboxAttachmentIv(iv)) {
+    const plaintext = decryptAttachmentBytes(ciphertext, attachment.fileKeyB64, attachment.fileIvB64);
+    return new Blob([toArrayBuffer(plaintext)], { type: attachment.mimeType });
+  }
+  // Older web clients wrote AES-GCM attachments with a 12-byte IV.
+  if (iv.length !== 12) {
+    throw new Error("Unsupported attachment encryption format.");
+  }
+  const key = await crypto.subtle.importKey(
+    "raw", toArrayBuffer(decodeBytes(attachment.fileKeyB64)), "AES-GCM", false, ["decrypt"],
+  );
+  const plaintext = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: toArrayBuffer(iv) }, key, ciphertext,
+  );
   return new Blob([plaintext], { type: attachment.mimeType });
 }
 

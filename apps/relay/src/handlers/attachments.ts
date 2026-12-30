@@ -33,10 +33,8 @@ export async function handle(
     const attachmentRetentionExpiresAt = new Date(
       Date.now() + 30 * 24 * 60 * 60 * 1000,
     ).toISOString();
-    const storedByteLength = body.ciphertextByteLength ?? body.byteLength;
-    const storedSha256 = body.ciphertextSha256B64 ?? body.sha256B64;
-    const plaintextByteLength = body.plaintextByteLength ?? body.byteLength;
-    const plaintextSha256 = body.plaintextSha256B64 ?? body.sha256B64;
+    const profileMedia = body.encryptionMode === "none" ? body : undefined;
+    const storedByteLength = body.ciphertextByteLength ?? profileMedia?.byteLength;
     let attachmentKeyBox: string | null = null;
     let attachmentIvBox: string | null = null;
 
@@ -150,16 +148,16 @@ export async function handle(
       storedByteLength,
       body.encryptionMode,
       body.ciphertextByteLength ?? null,
-      storedSha256 ?? null,
-      plaintextByteLength ?? null,
-      plaintextSha256 ?? null,
-      body.sha256B64 ?? null,
+      body.ciphertextSha256B64 ?? profileMedia?.sha256B64 ?? null,
+      profileMedia?.plaintextByteLength ?? profileMedia?.byteLength ?? null,
+      profileMedia?.plaintextSha256B64 ?? profileMedia?.sha256B64 ?? null,
+      profileMedia?.sha256B64 ?? null,
       createdAt,
       attachmentRetentionExpiresAt,
       body.contentClass,
       body.retentionMode,
       body.protectionProfile,
-      body.previewBlurHash ?? null,
+      profileMedia?.previewBlurHash ?? null,
       attachmentKeyBox,
       attachmentIvBox,
       body.conversationId ?? null,
@@ -190,7 +188,7 @@ export async function handle(
       contentClass: body.contentClass,
       retentionMode: body.retentionMode,
       protectionProfile: body.protectionProfile,
-      previewBlurHash: body.previewBlurHash,
+      previewBlurHash: profileMedia?.previewBlurHash,
     };
     return json(response, { status: 201 });
   }
@@ -341,6 +339,13 @@ export async function handle(
       attachment.encryption_mode === "device_encrypted"
         ? attachment.ciphertext_sha256_b64
         : attachment.plaintext_sha256_b64;
+    if (attachment.encryption_mode === "device_encrypted" && !expectedHash) {
+      throw new HttpError(
+        409,
+        "Request a new upload ticket with a ciphertext checksum.",
+        "ATTACHMENT_CHECKSUM_REQUIRED",
+      );
+    }
     if (expectedHash) {
       const actualHash = await sha256B64(bodyBytes);
       if (actualHash !== expectedHash) {

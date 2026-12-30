@@ -12,6 +12,12 @@ import type {
 const utf8Encoder = new TextEncoder();
 const utf8Decoder = new TextDecoder();
 const MAX_PRNG_CHUNK_BYTES = 65_536;
+const ATTACHMENT_FORMAT_V2 = 2;
+const ATTACHMENT_BUCKET_BYTES = 4096;
+const ATTACHMENT_LENGTH_BYTES = 4;
+export const MAX_ATTACHMENT_PLAINTEXT_BYTES = 20 * 1024 * 1024;
+export const MAX_ATTACHMENT_CIPHERTEXT_BYTES =
+  MAX_ATTACHMENT_PLAINTEXT_BYTES + ATTACHMENT_BUCKET_BYTES;
 
 let naclPrngConfigured = false;
 
@@ -276,23 +282,60 @@ export function decryptConversationPayload<T>(
   return JSON.parse(utf8Decoder.decode(plaintext)) as T;
 }
 
+function paddedCiphertextLength(byteLength: number): number {
+  const required =
+    byteLength + ATTACHMENT_LENGTH_BYTES + nacl.secretbox.overheadLength;
+  return (
+    Math.ceil(required / ATTACHMENT_BUCKET_BYTES) * ATTACHMENT_BUCKET_BYTES
+  );
+}
+
+// A 24-byte IV identifies a legacy, unpadded secretbox. The longer IV prevents
+// older clients from silently presenting the padded frame as file content.
+export function isSecretboxAttachmentIv(iv: Uint8Array): boolean {
+  return (
+    iv.length === nacl.secretbox.nonceLength ||
+    (iv.length === nacl.secretbox.nonceLength + 1 &&
+      iv[0] === ATTACHMENT_FORMAT_V2)
+  );
+}
+
 export function encryptAttachmentBytes(value: ArrayBuffer | Uint8Array) {
   const plaintext = toUint8Array(value);
+  if (plaintext.byteLength > MAX_ATTACHMENT_PLAINTEXT_BYTES) {
+    throw new Error("Attachments must be 20 MiB or smaller.");
+  }
+  const frame = new Uint8Array(
+    paddedCiphertextLength(plaintext.length) - nacl.secretbox.overheadLength,
+  );
+  new DataView(frame.buffer).setUint32(0, plaintext.length, false);
+  frame.set(plaintext, ATTACHMENT_LENGTH_BYTES);
   const fileKey = withSecureRandom(() =>
     nacl.randomBytes(nacl.secretbox.keyLength),
   );
   const fileIv = withSecureRandom(() =>
     nacl.randomBytes(nacl.secretbox.nonceLength),
   );
-  const ciphertext = nacl.secretbox(plaintext, fileIv, fileKey);
+  const ciphertext = nacl.secretbox(frame, fileIv, fileKey);
+  const versionedIv = new Uint8Array(1 + fileIv.length);
+  versionedIv[0] = ATTACHMENT_FORMAT_V2;
+  versionedIv.set(fileIv, 1);
 
   return {
-    plaintext: toArrayBuffer(plaintext),
     ciphertext: toArrayBuffer(ciphertext),
-    plaintextSha256B64: hashSha256B64(plaintext),
     ciphertextSha256B64: hashSha256B64(ciphertext),
     fileKeyB64: encodeBytes(fileKey),
-    fileIvB64: encodeBytes(fileIv),
+    fileIvB64: encodeBytes(versionedIv),
+  };
+}
+
+export function encryptedAttachmentTicketMetadata(
+  encrypted: ReturnType<typeof encryptAttachmentBytes>,
+) {
+  return {
+    encryptionMode: "device_encrypted" as const,
+    ciphertextByteLength: encrypted.ciphertext.byteLength,
+    ciphertextSha256B64: encrypted.ciphertextSha256B64,
   };
 }
 
@@ -301,9 +344,23 @@ export function decryptAttachmentBytes(
   fileKeyB64: string,
   fileIvB64: string,
 ): Uint8Array {
+  const iv = decodeBytes(fileIvB64);
+  if (!isSecretboxAttachmentIv(iv)) {
+    throw new Error("Unsupported attachment encryption format.");
+  }
+  const padded = iv.length !== nacl.secretbox.nonceLength;
+  const ciphertext = toUint8Array(value);
+  if (
+    padded &&
+    (!ciphertext.length ||
+      ciphertext.length % ATTACHMENT_BUCKET_BYTES !== 0 ||
+      ciphertext.length > MAX_ATTACHMENT_CIPHERTEXT_BYTES)
+  ) {
+    throw new Error("Invalid padded attachment length.");
+  }
   const plaintext = nacl.secretbox.open(
-    toUint8Array(value),
-    decodeBytes(fileIvB64),
+    ciphertext,
+    padded ? iv.subarray(1) : iv,
     decodeBytes(fileKeyB64),
   );
 
@@ -311,5 +368,22 @@ export function decryptAttachmentBytes(
     throw new Error("Attachment ciphertext could not be opened.");
   }
 
-  return plaintext;
+  if (!padded) {
+    return plaintext;
+  }
+  const byteLength = new DataView(
+    plaintext.buffer,
+    plaintext.byteOffset,
+    plaintext.byteLength,
+  ).getUint32(0, false);
+  if (
+    byteLength > MAX_ATTACHMENT_PLAINTEXT_BYTES ||
+    paddedCiphertextLength(byteLength) !== ciphertext.length
+  ) {
+    throw new Error("Invalid padded attachment length.");
+  }
+  return plaintext.subarray(
+    ATTACHMENT_LENGTH_BYTES,
+    ATTACHMENT_LENGTH_BYTES + byteLength,
+  );
 }

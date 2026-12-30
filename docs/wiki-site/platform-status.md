@@ -63,7 +63,7 @@ See the [Operator Playbook](./operator-playbook.md) for the exact `wrangler secr
 
 ## Attachment Encryption Note
 
-Current web, mobile, and desktop source encrypts conversation attachment bytes before upload. That does not make every flow end-to-end protected from the relay: device-encrypted conversations keep file keys inside encrypted message payloads, while relay-hosted rooms and legacy groups give the relay recoverable key material. Encrypted-upload metadata also includes exact plaintext length and a deterministic plaintext hash today. Production and published-installer parity require separate verification.
+Current web, mobile and desktop source pads conversation attachments in 4 KiB increments and encrypts each upload with a fresh key and nonce. Device-encrypted conversations carry file keys inside encrypted messages. The relay can recover the keys for hosted rooms and legacy hosted groups. Older senders can still transmit the original size and checksum. Older recipients need an update to open padded files. Production and published-installer adoption require separate verification.
 
 ## Recovery Note
 

@@ -1,8 +1,6 @@
-import { File as ExpoFile } from "expo-file-system";
 import { useCallback, useState } from "react";
 import * as SQLite from "expo-sqlite";
 import {
-  encryptAttachmentBytes,
   encryptConversationPayload,
   SenderKeySession,
   DoubleRatchetSession,
@@ -12,7 +10,6 @@ import {
 import type { EncryptedConversationPayload, SenderKeyState, ReplyMetaPayload } from "@emberchamber/protocol";
 import nacl from "tweetnacl";
 import type {
-  AttachmentTicket,
   AuthSession,
   DeviceKeyBundle,
   FormMessage,
@@ -21,9 +18,7 @@ import type {
   MeProfile,
   PendingAttachment,
 } from "../types";
-import {
-  MAX_ATTACHMENT_BYTES,
-} from "../constants";
+import { uploadConversationAttachment } from "../lib/uploadConversationAttachment";
 import {
   makeOpaqueToken,
 } from "../lib/utils";
@@ -41,40 +36,6 @@ import { loadStoredDeviceBundle } from "../lib/session";
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-function getContentClass(
-  mimeType: string,
-): "image" | "video" | "audio" | "file" {
-  if (mimeType.startsWith("image/")) return "image";
-  if (mimeType.startsWith("video/")) return "video";
-  if (mimeType.startsWith("audio/")) return "audio";
-  return "file";
-}
-
-async function loadPendingAttachmentFile(attachment: PendingAttachment) {
-  const file = new ExpoFile(attachment.uri);
-  if (!file.exists) {
-    throw new Error("That photo is no longer available on this device.");
-  }
-  return file;
-}
-
-async function uploadAttachmentBytes(
-  uploadUrl: string,
-  mimeType: string,
-  bytes: ArrayBuffer,
-) {
-  const uploadResponse = await fetch(uploadUrl, {
-    method: "PUT",
-    headers: { "content-type": mimeType },
-    body: bytes,
-  });
-
-  if (!uploadResponse.ok) {
-    const uploadError = await uploadResponse.text();
-    throw new Error(uploadError || "Attachment upload failed.");
-  }
-}
 
 function mergeGroupThreadMessage(
   messages: GroupThreadMessage[],
@@ -234,64 +195,10 @@ export function useSendMessage({
             );
           }
 
-          let attachment: GroupThreadMessage["attachment"] | null = null;
-          const attachmentIds: string[] = [];
-
-          if (pendingAttachment) {
-            const attachmentFile = await loadPendingAttachmentFile(pendingAttachment);
-            const fileBytes = await attachmentFile.bytes();
-
-            if (fileBytes.byteLength > MAX_ATTACHMENT_BYTES) {
-              throw new Error("That photo exceeds the 20 MB beta attachment limit.");
-            }
-
-            const encrypted = encryptAttachmentBytes(fileBytes);
-            const ticket = await relayFetch<AttachmentTicket>(
-              session,
-              "/v1/attachments/ticket",
-              {
-                method: "POST",
-                body: JSON.stringify({
-                  fileName: pendingAttachment.fileName,
-                  mimeType: "application/octet-stream",
-                  encryptionMode: "device_encrypted",
-                  ciphertextByteLength: encrypted.ciphertext.byteLength,
-                  ciphertextSha256B64: encrypted.ciphertextSha256B64,
-                  plaintextByteLength: encrypted.plaintext.byteLength,
-                  plaintextSha256B64: encrypted.plaintextSha256B64,
-                  conversationId: selectedGroup.id,
-                  conversationEpoch: selectedGroup.epoch,
-                  contentClass: getContentClass(pendingAttachment.mimeType),
-                  retentionMode: "private_vault",
-                  protectionProfile: selectedGroup.sensitiveMediaDefault
-                    ? "sensitive_media"
-                    : "standard",
-                }),
-              },
-            );
-
-            await uploadAttachmentBytes(
-              ticket.uploadUrl,
-              "application/octet-stream",
-              encrypted.ciphertext,
-            );
-
-            attachment = {
-              id: ticket.attachmentId,
-              downloadUrl: ticket.downloadUrl,
-              fileName: pendingAttachment.fileName,
-              mimeType: pendingAttachment.mimeType,
-              byteLength: fileBytes.byteLength,
-              contentClass: getContentClass(pendingAttachment.mimeType),
-              retentionMode: ticket.retentionMode,
-              protectionProfile: ticket.protectionProfile,
-              previewBlurHash: ticket.previewBlurHash ?? null,
-              encryptionMode: ticket.encryptionMode,
-              fileKeyB64: encrypted.fileKeyB64,
-              fileIvB64: encrypted.fileIvB64,
-            };
-            attachmentIds.push(ticket.attachmentId);
-          }
+          const attachment = pendingAttachment
+            ? await uploadConversationAttachment(session, selectedGroup, pendingAttachment, relayFetch)
+            : null;
+          const attachmentIds = attachment ? [attachment.id] : [];
 
           const replyTo: ReplyMetaPayload | null = replyingToMessage
             ? {
@@ -515,51 +422,9 @@ export function useSendMessage({
               : null,
           };
         } else {
-          let attachmentId: string | undefined;
-
-          if (pendingAttachment) {
-            const attachmentFile = await loadPendingAttachmentFile(pendingAttachment);
-            const fileBytes = await attachmentFile.bytes();
-
-            if (fileBytes.byteLength > MAX_ATTACHMENT_BYTES) {
-              throw new Error("That photo exceeds the 20 MB beta attachment limit.");
-            }
-
-            const encrypted = encryptAttachmentBytes(fileBytes);
-            const ticket = await relayFetch<AttachmentTicket>(
-              session,
-              "/v1/attachments/ticket",
-              {
-                method: "POST",
-                body: JSON.stringify({
-                  fileName: pendingAttachment.fileName,
-                  mimeType: pendingAttachment.mimeType,
-                  encryptionMode: "device_encrypted",
-                  ciphertextByteLength: encrypted.ciphertext.byteLength,
-                  ciphertextSha256B64: encrypted.ciphertextSha256B64,
-                  plaintextByteLength: encrypted.plaintext.byteLength,
-                  plaintextSha256B64: encrypted.plaintextSha256B64,
-                  fileKeyB64: encrypted.fileKeyB64,
-                  fileIvB64: encrypted.fileIvB64,
-                  conversationId: selectedGroup.id,
-                  conversationEpoch: selectedGroup.epoch,
-                  contentClass: getContentClass(pendingAttachment.mimeType),
-                  retentionMode: "private_vault",
-                  protectionProfile: selectedGroup.sensitiveMediaDefault
-                    ? "sensitive_media"
-                    : "standard",
-                }),
-              },
-            );
-
-            await uploadAttachmentBytes(
-              ticket.uploadUrl,
-              "application/octet-stream",
-              encrypted.ciphertext,
-            );
-
-            attachmentId = ticket.attachmentId;
-          }
+          const attachment = pendingAttachment
+            ? await uploadConversationAttachment(session, selectedGroup, pendingAttachment, relayFetch)
+            : null;
 
           createdMessage = await relayFetch<GroupThreadMessage>(
             session,
@@ -568,7 +433,7 @@ export function useSendMessage({
               method: "POST",
               body: JSON.stringify({
                 text: trimmedText || undefined,
-                attachmentId,
+                attachmentId: attachment?.id,
                 clientMessageId: makeOpaqueToken(),
               }),
             },
